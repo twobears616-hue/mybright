@@ -1,0 +1,112 @@
+name: Build MyBright
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.0'
+      - name: Write mod files
+        run: |
+          mkdir -p src/main/java/mybright src/main/resources
+
+          cat > settings.gradle << 'EOF'
+          pluginManagement {
+              repositories {
+                  maven { url = 'https://maven.fabricmc.net/' }
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          rootProject.name = 'mybright'
+          EOF
+
+          cat > build.gradle << 'EOF'
+          plugins {
+              id 'net.fabricmc.fabric-loom-remap' version '1.17-SNAPSHOT'
+          }
+          version = '1.0.0'
+          dependencies {
+              minecraft 'com.mojang:minecraft:1.21.11'
+              mappings loom.officialMojangMappings()
+              modImplementation 'net.fabricmc:fabric-loader:0.19.3'
+              modImplementation 'net.fabricmc.fabric-api:fabric-api:0.141.3+1.21.11'
+          }
+          tasks.withType(JavaCompile).configureEach {
+              options.release = 21
+          }
+          EOF
+
+          cat > src/main/resources/fabric.mod.json << 'EOF'
+          {
+            "schemaVersion": 1,
+            "id": "mybright",
+            "version": "1.0.0",
+            "name": "My Brightness",
+            "environment": "client",
+            "entrypoints": { "client": ["mybright.MyBright"] },
+            "depends": {
+              "fabricloader": ">=0.18.0",
+              "minecraft": "1.21.11",
+              "fabric-api": "*"
+            }
+          }
+          EOF
+
+          cat > src/main/java/mybright/MyBright.java << 'EOF'
+          package mybright;
+
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+          import net.fabricmc.fabric.api.client.screen.v1.Screens;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.PauseScreen;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.world.effect.MobEffectInstance;
+          import net.minecraft.world.effect.MobEffects;
+
+          public class MyBright implements ClientModInitializer {
+              private static boolean on = true;
+
+              @Override
+              public void onInitializeClient() {
+                  // keep client-side night vision on, also after death or changing worlds
+                  ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                      if (on && client.player != null && !client.player.hasEffect(MobEffects.NIGHT_VISION)) {
+                          client.player.addEffect(new MobEffectInstance(
+                                  MobEffects.NIGHT_VISION, -1, 0, false, false, false));
+                      }
+                  });
+
+                  // ON/OFF button in the pause menu
+                  ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
+                      if (screen instanceof PauseScreen) {
+                          Screens.getButtons(screen).add(Button.builder(label(), button -> {
+                              on = !on;
+                              if (!on && client.player != null) {
+                                  client.player.removeEffect(MobEffects.NIGHT_VISION);
+                              }
+                              button.setMessage(label());
+                          }).bounds(4, 4, 100, 20).build());
+                      }
+                  });
+              }
+
+              private static Component label() {
+                  return Component.literal(on ? "Bright: ON" : "Bright: OFF");
+              }
+          }
+          EOF
+      - run: gradle build --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mybright-mod
+          path: build/libs/*.jar
